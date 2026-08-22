@@ -1,0 +1,11 @@
+openreview-py
+anthropic
+pydantic-ai-slim[anthropic]
+markitdown[pdf]
+pandas
+numpy
+huggingface_hub
+scikit-learn
+scipy
+statsmodels
+python-dotenv
