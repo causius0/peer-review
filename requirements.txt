@@ -1,5 +1,6 @@
 openreview-py
 anthropic
+httpx
 pydantic-ai-slim[anthropic]
 markitdown[pdf]
 pandas
