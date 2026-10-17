@@ -119,8 +119,11 @@ from peer_review_batch import (
 # --------------------------------------------------------------------------- #
 # OpenRouter
 # --------------------------------------------------------------------------- #
-API_ROOT = "https://openrouter.ai/api"
-CHAT_URL = f"{API_ROOT}/v1/chat/completions"
+import os as _os
+API_ROOT = _os.environ.get("REVIEW_API_ROOT", "https://openrouter.ai/api").rstrip("/")
+CHAT_URL = _os.environ.get(
+    "REVIEW_CHAT_URL", f"{API_ROOT}/v1/chat/completions"
+)
 BATCH_URL = f"{API_ROOT}/beta/batches"
 MODELS_URL = f"{API_ROOT}/v1/models"
 CHAT_ENDPOINT = "/v1/chat/completions"  # the batch API's `endpoint` discriminator
@@ -1029,6 +1032,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="review at most this many cached papers (lowest ids first); 0 = all",
     )
     p.add_argument(
+        "--split",
+        choices=("train", "test"),
+        default="train",
+        help="Review-5K split to review; test outputs get a _test slug suffix",
+    )
+    p.add_argument(
         "--batch-size",
         type=int,
         default=100,
@@ -1096,6 +1105,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="hard cap on paper characters, applied after any --trim; 0 = no cap",
     )
     p.add_argument(
+        "--ignore-skips",
+        action="store_true",
+        help=(
+            "bypass the permanent-skip file entirely (neither read nor write): "
+            "force-retry papers an earlier run gave up on, e.g. with --trim"
+        ),
+    )
+    p.add_argument(
         "--dry-run",
         action="store_true",
         help="report the sample and the cost estimate, then stop without spending",
@@ -1127,6 +1144,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     # the same model in benchmark_metrics.csv.
     args.model_label = f"openrouter/{args.model}"
     args.slug = args.model_label.replace("/", "_")
+    if args.split == "test":
+        args.slug += "_test"  # keep test outputs apart from train ones
     return args
 
 
@@ -1135,6 +1154,21 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.list_models:
         return list_models()
+
+    # ---- free-models-only guard -------------------------------------- #
+    # This account holds real credit, and an OpenRouter model id WITHOUT the
+    # `:free` suffix is billed while the identical id with `:free` is not. So
+    # refuse before any request is built. Keyed off the endpoint the request
+    # would actually reach -- CHAT_URL (live) or BATCH_URL (batch) -- never
+    # API_ROOT, which stays at the OpenRouter default even when REVIEW_CHAT_URL
+    # redirects the run to another provider (run_zai.py, bigmodel.cn).
+    _dest = BATCH_URL if args.mode == "batch" else CHAT_URL
+    if "openrouter.ai" in _dest and not args.model.endswith(":free"):
+        sys.exit(
+            f"refusing to run billed model {args.model!r} against OpenRouter: only "
+            f"`:free` model ids are permitted, because this benchmark must not spend "
+            f"credit. Use {args.model}:free (and expect free-tier rate limits)."
+        )
 
     if not args.cache_dir.is_dir():
         sys.exit(
@@ -1145,7 +1179,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     with RunLock(args.out_dir / f".lock_{args.slug}"):
         # ---- data --------------------------------------------------------- #
-        review_df = load_review_5k()
+        review_df = load_review_5k(args.split)
         paper_df = review_df.drop_duplicates("id").reset_index(drop=True)
         print(f"papers with exactly 4 human reviews: {len(paper_df)}")
 
@@ -1182,6 +1216,70 @@ def main(argv: Optional[list[str]] = None) -> int:
                 f"reviewed, {len(pending)} pending ({retrying} retrying after an "
                 f"earlier failure)"
             )
+
+            # Permanently skip papers the provider deterministically rejects.
+            # A paper is skipped only with BOTH signals: repeated client-error
+            # rejections (http_400/404/422 = the request itself is invalid for
+            # this model, e.g. oversized paper overflows a small model's
+            # context) AND an oversized paper cache (>140K chars). Either
+            # signal alone is not enough: small papers hit transient 400s that
+            # later succeed, and huge papers sometimes succeed. schema_violation
+            # /bad_json (model-side output errors) skip on strikes alone.
+            # Skips are recorded for the final report; prompt/schema/metrics
+            # untouched. --ignore-skips bypasses this whole block to force-retry
+            # given-up papers (e.g. with --trim).
+            _SKIP_RULES = (("http_400", 3), ("http_404", 3), ("http_422", 3),
+                           ("schema_violation", 5), ("bad_json_response", 5))
+            _OUTPUT_SIDE = {"schema_violation", "bad_json_response"}
+            _SIZE_GATE_CHARS = 140000
+            skipped_path = args.out_dir / f"skipped_{args.slug}.txt"
+            if args.ignore_skips:
+                print("(--ignore-skips: bypassing permanent-skip rules)")
+                newly_skipped = []
+                already_skipped = set()
+            else:
+                already_skipped = (
+                    {ln.split()[0] for ln in skipped_path.read_text().splitlines() if ln.split()}
+                    if skipped_path.exists() else set()
+                )
+            try:
+                _hist = pd.read_csv(ledger.path, dtype=str).fillna("")
+                _fail = _hist[_hist[ledger.status_column] == FAILED]
+                _counts = _fail.groupby(["id", "reason"]).size().to_dict()
+            except Exception:  # noqa: BLE001 - empty/missing ledger
+                _counts = {}
+            newly_skipped = []
+            if not args.ignore_skips:
+                for _reason, _strikes in _SKIP_RULES:
+                    for _pid in pending:
+                        if _pid in already_skipped:
+                            continue
+                        if int(_counts.get((_pid, _reason), 0)) < _strikes:
+                            continue
+                        if _reason not in _OUTPUT_SIDE:
+                            try:
+                                _sz = _os.path.getsize(
+                                    args.cache_dir / _cache_name(_pid))
+                            except OSError:
+                                _sz = 0
+                            if _sz <= _SIZE_GATE_CHARS:
+                                continue  # small paper: transient 400, keep retrying
+                        already_skipped.add(_pid)
+                        newly_skipped.append(
+                            (_pid, _reason, _counts[(_pid, _reason)]))
+            if newly_skipped:
+                with skipped_path.open("a", encoding="utf-8") as _fh:
+                    for _pid, _reason, _n in newly_skipped:
+                        _fh.write(f"{_pid}\t{_reason}\t{_n}\n")
+                print(
+                    f"Permanently skipping {len(newly_skipped)} paper(s) "
+                    f"(repeated deterministic failures): "
+                    + ", ".join(f"{p} ({r}x{n})" for p, r, n in newly_skipped)
+                )
+            if already_skipped:
+                _n_skip = len([p for p in sample_ids if p in already_skipped])
+                pending = [p for p in pending if p not in already_skipped]
+                print(f"Excluded {_n_skip} permanently-skipped paper(s) from pending")
 
             uncollected = batch_log.uncollected()
             if uncollected:

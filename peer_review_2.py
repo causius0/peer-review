@@ -175,8 +175,11 @@ def require_env(name: str) -> str:
 # --------------------------------------------------------------------------- #
 # Dataset
 # --------------------------------------------------------------------------- #
-def load_review_5k() -> pd.DataFrame:
+def load_review_5k(split: str = "train") -> pd.DataFrame:
     """Load the ICLR-2024 Review-5K benchmark and explode it to one review per row.
+
+    `split` selects the HF split file ("train" or "test").
+    Defaults to train so existing runs are unaffected.
 
     Cleaning steps:
       - `decision` -> boolean ("Accept*" = accepted).
@@ -192,9 +195,15 @@ def load_review_5k() -> pd.DataFrame:
         login(token)  # Review-5K is gated; anonymous access will 401
 
     splits = {"train": "data/train.jsonl", "test": "data/test.jsonl"}
-    df = pd.read_json(
-        "hf://datasets/WestlakeNLP/Review-5K/" + splits["train"], lines=True
-    )[["id", "title", "review_contexts", "rates", "decision"]]
+    if split not in splits:
+        raise ValueError(f"unknown Review-5K split: {split!r}")
+    # Prefer a local mirror (./data/<split>.jsonl) when present: the gated
+    # HF read flakes under parallel startups. Fall back to hf:// otherwise.
+    local = Path(__file__).with_name("data") / splits[split].split("/", 1)[1]
+    source = str(local) if local.is_file() else (
+        "hf://datasets/WestlakeNLP/Review-5K/" + splits[split]
+    )
+    df = pd.read_json(source, lines=True)[["id", "title", "review_contexts", "rates", "decision"]]
 
     df["decision"] = df["decision"].str.contains("Accept", regex=True)
     df["review"] = df["review_contexts"].apply(lambda x: [r["content"] for r in x])

@@ -1,11 +1,17 @@
 # Credentials — never commit. Copy .env.example to .env and fill in locally.
 .env
+.env.bak.*
+*.bak.*
 
 # Fetched paper text: large, regenerable, and rate-limited to re-fetch.
 /.paper_cache
 
+# Review-5K dataset: large (300+ MB), gated HF, regenerable via HF_TOKEN.
+/data
+
 __pycache__/
 *.pyc
 
-# Fetch-phase lock file, meaningful only to the running process.
+# Run-lock files, meaningful only to the running process.
+/outputs/.lock_*
 /outputs/.lock_fetch

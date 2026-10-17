@@ -1196,6 +1196,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--model", default=DEFAULT_MODEL, help="Claude model id")
     p.add_argument("--seed", type=int, default=42, help="sampling random_state")
     p.add_argument(
+        "--split",
+        choices=("train", "test"),
+        default="train",
+        help="Review-5K split to sample papers from",
+    )
+    p.add_argument(
         "--mode",
         choices=("batch", "live", "fetch"),
         default="batch",
@@ -1272,6 +1278,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
             "though that makes --mode fetch and --cache-only pointless"
         ),
     )
+    p.add_argument(
+        "--score-only",
+        action="store_true",
+        help=(
+            "skip the review phase and score the reviews already on disk; "
+            "the report then covers only the papers reviewed so far"
+        ),
+    )
     args = p.parse_args(argv)
     if args.cache_dir is not None and str(args.cache_dir) in ("", "."):
         args.cache_dir = None
@@ -1291,7 +1305,7 @@ def run_fetch_phase(args: argparse.Namespace) -> int:
     is model-independent — and because a `--cache-only` review run must be able
     to proceed against the same cache at the same time.
     """
-    review_df = load_review_5k()
+    review_df = load_review_5k(args.split)
     paper_df = review_df.drop_duplicates("id").reset_index(drop=True)
     print(f"papers with exactly 4 human reviews: {len(paper_df)}")
 
@@ -1345,7 +1359,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     with RunLock(args.out_dir / f".lock_{slug}"):
         # ---- data --------------------------------------------------------- #
-        review_df = load_review_5k()
+        review_df = load_review_5k(args.split)
         paper_df = review_df.drop_duplicates("id").reset_index(drop=True)
         print(f"papers with exactly 4 human reviews: {len(paper_df)}")
 
@@ -1386,13 +1400,25 @@ def main(argv: Optional[list[str]] = None) -> int:
                     )
                 pending = have
 
+            if args.score_only:
+                # Report on what has landed so far. The sample is drawn in
+                # random order and reviewed in order, so the reviewed prefix
+                # is itself a random subsample — the statistics stay unbiased,
+                # they are just computed at a smaller n.
+                if pending or batch_log.uncollected():
+                    print(
+                        f"  --score-only: skipping {len(pending)} pending paper(s); "
+                        "scoring the reviews already on disk"
+                    )
+                pending = []
+
             if pending:
                 mean_chars = 40_000 if not args.no_trim else 80_000
                 estimate_cost(len(pending), mean_chars, args.mode == "batch")
 
             # ---- review --------------------------------------------------- #
             written = 0
-            if pending or batch_log.uncollected():
+            if not args.score_only and (pending or batch_log.uncollected()):
                 require_env("ANTHROPIC_API_KEY")
                 fetcher = ReAuthPaperFetcher(
                     cache_dir=args.cache_dir, cache_only=args.cache_only

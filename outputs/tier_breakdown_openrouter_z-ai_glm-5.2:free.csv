@@ -1,0 +1,4 @@
+difficulty,n,decision_accuracy,ai_mean_rate,human_mean_rate
+1 easy reject (bottom 20%),1,1.0,4.5,4.0
+2 hard (middle 60%),2,0.5,4.75,5.0
+3 easy accept (top 20%),1,0.0,4.5,7.0

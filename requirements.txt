@@ -10,3 +10,4 @@ scikit-learn
 scipy
 statsmodels
 python-dotenv
+pyarrow  # required by DataFrame.to_parquet; pandas does not declare it
