@@ -81,6 +81,11 @@ first rating (a single integer, like a human's) changes Haiku's LOO ρ from
 0.565 to 0.558, so the model's finer-grained score does not explain its
 advantage on ratings.
 
+**Frozen analysis.** The scoring code is frozen at commit `26c35dc`
+(tag `rescore-v1`). Every model added later is scored with that
+`rescore.py` unchanged; any change to the analysis gets a new tag and is
+reported as such.
+
 ## 4. Human references
 
 - **Single held-out reviewer** (primary, §3): κ ≈ 0.35, ρ ≈ 0.45 on the full
