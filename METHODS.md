@@ -57,51 +57,57 @@ Two human targets exist and are **not interchangeable**:
 | **meta-decision** | the paper's actual ICLR outcome (`human_decision`) | AC verdict after rebuttals — noisier, multi-causal |
 | **score-majority** | ≥3 of 4 human ratings ≥ 6 (`ACCEPT_THRESHOLD`); a 2-2 tie counts as reject | what the 4 reviewers themselves concluded |
 
-**Primary target: score-majority.** The inter-reviewer ceiling (§4) is
-computed on reviewer scores, so the AI must be scored against the same
-quantity for the ceiling comparison to be valid. The runners' original
-meta-decision kappa is retained as a secondary metric — it is the better
-number if you care about predicting final outcomes, and it is *not* comparable
-to the ceiling.
+**Primary comparison: model vs. a single human reviewer (leave-one-out).**
+Scoring a model against the 4-reviewer majority and comparing that with the
+reviewers' agreement with each other (Fleiss' κ) compares different
+quantities: a majority of four is a less noisy target than any one reviewer,
+so the model gets an easier target than the human it is compared with. The
+paper's comparison instead gives both sides an identical target. For each
+paper and each reviewer *i*:
 
-AI side, same threshold: `ai_score_decision = mean(simulated rates) ≥ 6`;
-`ai_mean_rate` is the rating point estimate.
+- target decision = accept if ≥ 2 of the *other three* reviewers rate ≥ 6;
+  target rating = mean of the other three ratings;
+- the held-out human is scored with their own rating (decision: rating ≥ 6);
+- the model is scored with its mean simulated rating (decision: mean ≥ 6);
 
-## 4. Human ceiling
+and each score is averaged over the four hold-outs. The difference
+model − human is like-for-like; its 95% CI is a paired percentile bootstrap
+over papers (same resamples for the human and every model). The secondary
+metrics below are kept for continuity.
 
-Fleiss' kappa across the 4 human reviewers with each rating binarized at ≥ 6
-(`human_upper_bound()` in `peer_review_2.py`), computed **on the same paper
-set as the model being scored** (`rescore.py` reports it per row). Dataset
-wide it is ≈ 0.295, unanimous papers ≈ 36.9%, mean reviewer-score SD ≈ 1.04.
-Kappa is prevalence-sensitive: raw agreement (reported alongside) is
-misleading against the ~38% accept base rate.
+AI side: `ai_mean_rate` = mean of the four simulated ratings,
+`ai_score_decision = ai_mean_rate ≥ 6`. Robustness: using only the model's
+first rating (a single integer, like a human's) changes Haiku's LOO ρ from
+0.565 to 0.558, so the model's finer-grained score does not explain its
+advantage on ratings.
+
+## 4. Human references
+
+- **Single held-out reviewer** (primary, §3): κ ≈ 0.35, ρ ≈ 0.45 on the full
+  train split.
+- **Fleiss' κ** across the 4 reviewers binarized at ≥ 6
+  (`human_upper_bound()` in `peer_review_2.py`): ≈ 0.295; unanimous papers
+  ≈ 36.9%; mean reviewer-score SD ≈ 1.04. Reported, not used as a ceiling.
 
 ## 5. Metrics
 
-Per model and paper set (`rescore.py` writes `outputs/rescore_summary.csv` +
-`outputs/rescore_report.md`):
+Per model (`rescore.py` → `outputs/rescore_summary[_test].csv`,
+`rescore_report[_test].md`, `rescore_table[_test].tex`):
 
-- **Cohen's κ, AI vs. score-majority** (primary) and **AI vs. meta-decision**
-  (secondary), each with raw agreement.
-- **Spearman ρ** of `ai_mean_rate` vs. `human_mean_rate` (monotone rating
-  agreement; unaffected by the systematic leniency offset below).
-- **Leniency:** mean(`ai_mean_rate − human_mean_rate`). Every model tested
-  except ox-alpha is lenient (+0.5 to +1.7); minimax-m3 is strict (−1.4).
-  Consistent with the documented optimism bias of LLM reviewers
-  (SoundnessBench, arXiv:2605.30329).
-- **95% percentile bootstrap CIs** for κ and ρ (resampling papers; 1,000
-  resamples, seed 42 by default).
+- **κ (LOO)** and **Δκ vs. the single human** — accept/reject agreement (primary).
+- **ρ (LOO)** and **Δρ vs. the single human** — Spearman rank agreement of ratings (primary).
+- **Leniency** — mean(model mean rating − human mean rating); and model accept rate.
+- Secondary: κ vs. the 4-reviewer score majority (≥ 3 of 4 at ≥ 6, 2-2 is
+  reject), κ vs. the ICLR meta-decision, ρ vs. the 4-reviewer mean.
+- 95% percentile bootstrap CIs over papers (1,000 resamples, seed 42).
 
-### Sampling and the controlled comparison
+### Which runs are included
 
-The live runners do not share a paper set: `peer_review_batch.py` samples
-`--n-papers` with `--seed` (Haiku: 2,500 papers), `openrouter_review.py`
-reviews every cached paper (2,715) and its stealth/ox-alpha run covered the
-first 403 cached ids. Because of that, cross-model numbers are only compared
-on the **common set**: the intersection of paper ids across all runs with
-≥ 100 papers (403 papers, 8 models). `rescore.py` reports both scopes —
-`full` (each model on its own run) and `common` (controlled) — and `common`
-is the ranking that counts.
+Only runs that reviewed **every** paper of the split are scored (2,715 on
+train), so every model is evaluated on the identical paper set and no
+intersection is needed. Partial runs are listed in the report and excluded:
+Claude Haiku 4.5 (2,500 — being completed), dots-3 (2,713), ox-alpha (403),
+GLM-5.2 (partial). The test split is scored separately (`--split test`).
 
 ## 6. Known limitations (read before quoting numbers)
 
@@ -113,10 +119,10 @@ is the ranking that counts.
    recall probe has been run. This matters most for `stealth/ox-alpha`
    (opaque provenance, non-random 403-paper subset, best scores).
 3. **Text-only inputs** (§1) handicap figure/table-heavy papers.
-4. **Train split only.** Review-5K has a test split; nothing has scored it.
+4. **Test split pending.** Review-5K has a test split; the Haiku run on it is set up (README §5.4) but not yet run.
 5. **Free-tier OpenRouter models are uncontrolled** (quantization, provider
    routing, `--no-structured` fallbacks).
-6. **Headline ox-alpha numbers are preliminary:** n=403, non-random subset.
+6. **ox-alpha is excluded** from the paper (n=403, non-random subset, opaque provenance).
 
 ## 7. Pointers
 

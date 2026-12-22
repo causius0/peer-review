@@ -48,7 +48,7 @@ gitignored — never commit it.
 | --- | --- |
 | `HF_TOKEN` | **every** command — Review-5K is a gated HF dataset |
 | `OPENREVIEW_USERNAME` / `OPENREVIEW_PASSWORD` | only the fetch phase (downloading PDFs) |
-| `ANTHROPIC_API_KEY` | `peer_review_2.py`, `peer_review_batch.py` |
+| `ANTHROPIC_API_KEY` | `peer_review_2.py`, `peer_review_batch.py`. For `peer_review_batch.py` you can instead sign in once with `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`; `python preflight.py` confirms either works without spending anything |
 | `OPENROUTER_API_KEY` | `openrouter_review.py` |
 
 ---
@@ -220,7 +220,7 @@ python peer_review_batch.py --n-papers 2715 --cache-only --model claude-opus-5
 | `--n-papers N` | `5` | how many papers to sample from the 2715. The sample is drawn with `--seed`, so the same `--n-papers`/`--seed` pair always selects the same papers |
 | `--model ID` | `claude-haiku-4-5-20251001` | Claude model id. Also names every output file (`/` → `_`) |
 | `--seed N` | `42` | sampling `random_state`. **Change it and you get a different paper sample**, which will not resume against existing outputs |
-| `--split {train,test}` | `train` | Review-5K split to sample papers from |
+| `--split {train,test}` | `train` | Review-5K split to sample papers from; test outputs (reviews, ledger, lock) get a `_test` slug suffix so they never mix with the train run |
 | `--mode {batch,live,fetch}` | `batch` | `batch` = Messages Batches API, 50% cheaper, no per-request rate limiting; `live` = one call per paper, answers immediately, good for pilots; `fetch` = download papers to the cache and exit without reviewing anything |
 | `--cache-only` | off | review only papers already in `--cache-dir`; never contact OpenReview at all. Papers not yet cached are skipped (and reported), not fetched |
 | `--score-only` | off | skip reviewing entirely and score whatever reviews are already on disk. The report then covers only those papers — still an unbiased subsample, just at smaller *n* |
@@ -321,6 +321,56 @@ python peer_review_2.py --n-papers 50 --model claude-haiku-4-5-20251001
 | `--max-chars N` | `0` (no limit) | truncate paper text to bound cost |
 | `--out-dir PATH` | `./outputs` | directory for CSVs and reports |
 | `--cache-dir PATH` | *(none)* | optional dir to keep converted Markdown across runs. Off by default — for a single pass, re-downloading beats the disk I/O |
+
+### 5.4 Finishing the paper's runs, and producing its numbers
+
+Only models that reviewed **every** paper of a split enter the paper. On the
+train split that is currently five OpenRouter models; Claude Haiku 4.5 is
+215 papers short (2,500/2,715) and the test split has no complete run.
+
+```bash
+# 0. Check credentials, dataset access, cache coverage and progress. Sends no billed requests.
+python preflight.py
+
+# 1. Finish Haiku on train: reviews only the 215 missing papers (~$1.50, batch).
+#    The existing 2,500 reviews live in outputs/full_run, so the run must resume there.
+python peer_review_batch.py --n-papers 2715 --seed 42 --cache-only --out-dir outputs/full_run
+
+# 2. Test split: download its papers (OpenReview, ~25 papers/hour, restartable)...
+python peer_review_batch.py --split test --n-papers N_TEST --mode fetch
+# ...then review them with Haiku (N_TEST is printed by preflight.py).
+python peer_review_batch.py --split test --n-papers N_TEST --seed 42 --cache-only
+
+# 3. Score and plot. Neither sends any request.
+python rescore.py
+python rescore.py --split test --expected-papers N_TEST
+python make_figures.py
+python make_figures.py --split test
+```
+
+**`rescore.py`** — the paper's numbers. Central comparison: each model against a
+single human reviewer on the *same* target (the other three reviewers,
+leave-one-out), with paired bootstrap CIs for the difference. Writes
+`outputs/rescore_summary[_test].csv`, `outputs/rescore_report[_test].md` and the
+LaTeX table `outputs/rescore_table[_test].tex`.
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--split {train,test}` | `train` | which split's runs to score |
+| `--expected-papers N` | `2715` (train) | papers a run must cover to be included; required for `test` |
+| `--bootstrap N` | `1000` | bootstrap resamples over papers |
+| `--seed N` | `42` | bootstrap seed |
+| `--repo-root PATH` | script dir | where `outputs/` is searched |
+| `--out-dir PATH` | `./outputs` | where the summary, report and table go |
+
+**`make_figures.py`** — figures 1-3 as vector PDF + 300-dpi PNG, read from
+`rescore.py`'s output (run it first). Typeset in Fira Sans, bundled under
+`figures/fonts/` (SIL Open Font License).
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--split {train,test}` | `train` | which split's results to plot |
+| `--out-dir PATH` | `./figures` | output directory (`figures/test/` for the test split) |
 
 ---
 

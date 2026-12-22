@@ -1353,6 +1353,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     slug = args.model.replace("/", "_")
+    if args.split == "test":
+        slug += "_test"  # keep test reviews, ledger and lock apart from the train run
 
     if args.mode == "fetch":
         return run_fetch_phase(args)
@@ -1419,7 +1421,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             # ---- review --------------------------------------------------- #
             written = 0
             if not args.score_only and (pending or batch_log.uncollected()):
-                require_env("ANTHROPIC_API_KEY")
+                if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+                    # Not fatal: the SDK also resolves an `ant auth login`
+                    # profile. preflight.py checks credentials without spending.
+                    print("  ANTHROPIC_API_KEY not set; using the SDK's default credentials")
                 fetcher = ReAuthPaperFetcher(
                     cache_dir=args.cache_dir, cache_only=args.cache_only
                 )
