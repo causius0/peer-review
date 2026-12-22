@@ -224,6 +224,7 @@ python peer_review_batch.py --n-papers 2715 --cache-only --model claude-opus-5
 | `--mode {batch,live,fetch}` | `batch` | `batch` = Messages Batches API, 50% cheaper, no per-request rate limiting; `live` = one call per paper, answers immediately, good for pilots; `fetch` = download papers to the cache and exit without reviewing anything |
 | `--cache-only` | off | review only papers already in `--cache-dir`; never contact OpenReview at all. Papers not yet cached are skipped (and reported), not fetched |
 | `--score-only` | off | skip reviewing entirely and score whatever reviews are already on disk. The report then covers only those papers — still an unbiased subsample, just at smaller *n* |
+| `--only-unreviewed` | off | fetch mode only: download just the papers `--model` has not reviewed yet, per `paper_status_<model>.csv` in `--out-dir`. Lets a machine with the run's outputs but no cache fetch hours of papers instead of days |
 | `--fetch-rate F` | `25.0` | fetch mode only: OpenReview requests per hour. The observed account cap is ~26/h; a 429 is still handled, this just avoids provoking one |
 | `--batch-size N` | `500` | papers fetched and submitted per batch; bounds how much paper text is resident at once |
 | `--poll-interval S` | `30.0` | seconds between batch-status polls |
@@ -331,6 +332,10 @@ train split that is currently five OpenRouter models; Claude Haiku 4.5 is
 ```bash
 # 0. Check credentials, dataset access, cache coverage and progress. Sends no billed requests.
 python preflight.py
+
+# 1a. Only on a machine without .paper_cache/: download just the 215 papers Haiku
+#     still needs (~9 h at OpenReview's rate limit; needs OPENREVIEW_* in .env).
+python peer_review_batch.py --n-papers 2715 --seed 42 --mode fetch --only-unreviewed --out-dir outputs/full_run
 
 # 1. Finish Haiku on train: reviews only the 215 missing papers (~$1.50, batch).
 #    The existing 2,500 reviews live in outputs/full_run, so the run must resume there.

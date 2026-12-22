@@ -1219,6 +1219,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--only-unreviewed",
+        action="store_true",
+        help=(
+            "fetch mode: download only papers that --model has not yet reviewed, "
+            "per paper_status_<model>.csv in --out-dir"
+        ),
+    )
+    p.add_argument(
         "--fetch-rate",
         type=float,
         default=25.0,
@@ -1311,6 +1319,18 @@ def run_fetch_phase(args: argparse.Namespace) -> int:
 
     sample = paper_df.sample(min(args.n_papers, len(paper_df)), random_state=args.seed)
     paper_ids = list(sample["id"])
+    if args.only_unreviewed:
+        # Fill only what --model still has to review, e.g. on a machine that has
+        # the run's outputs but not the cache: 215 papers is hours, 2715 is days.
+        slug = args.model.replace("/", "_") + ("_test" if args.split == "test" else "")
+        ledger_path = args.out_dir / f"paper_status_{slug}.csv"
+        done: set[str] = set()
+        if ledger_path.is_file():
+            with ledger_path.open(encoding="utf-8") as fh:
+                done = {r["id"] for r in csv.DictReader(fh) if r.get("reviewed_by_claude") == REVIEWED}
+        paper_ids = [pid for pid in paper_ids if pid not in done]
+        print(f"--only-unreviewed: {len(done)} already reviewed per {ledger_path}; "
+              f"fetching for the other {len(paper_ids)}")
 
     fetch_ledger = StatusLedger(
         args.out_dir / "fetch_status.csv", status_column="fetched", ok_value=FETCHED
