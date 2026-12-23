@@ -1,15 +1,15 @@
 # Claude Peer-Review Benchmark Report
 
-**Model:** claude-haiku-4-5-20251001  •  **Papers:** 2500  •  **Run (UTC):** 2026-08-31 20:24:39.213657+00:00
+**Model:** claude-haiku-4-5-20251001  •  **Papers:** 2715  •  **Run (UTC):** 2026-12-23 02:15:21.001313+00:00
 
 ## Agreement with human accept/reject
-- Decision agreement: 62.2%
-- Cohen's kappa: 0.328
+- Decision agreement: 61.9%
+- Cohen's kappa: 0.325
 
 ## Correlation with human ratings
-- Spearman rho (accept prob vs human mean): 0.597 (p=1.25e-241)
-- Spearman rho (AI mean rate vs human mean): 0.597 (p=6.04e-241)
-- Pearson r (AI mean rate vs human mean): 0.605 (p=4.55e-249)
+- Spearman rho (accept prob vs human mean): 0.592 (p=3.32e-256)
+- Spearman rho (AI mean rate vs human mean): 0.590 (p=7.13e-255)
+- Pearson r (AI mean rate vs human mean): 0.598 (p=1.37e-262)
 
 ## Human ceiling (inter-reviewer)
 - Fleiss' kappa (4 reviewers): 0.295
@@ -19,6 +19,6 @@
 ## Accuracy by difficulty tier
 | tier | n | decision accuracy | AI mean rate | human mean rate |
 |---|---|---|---|---|
-| 1 easy reject (bottom 20%) | 500 | 0.608 | 5.30 | 3.61 |
-| 2 hard (middle 60%) | 1470 | 0.508 | 6.45 | 5.41 |
-| 3 easy accept (top 20%) | 530 | 0.949 | 7.34 | 6.93 |
+| 1 easy reject (bottom 20%) | 544 | 0.599 | 5.33 | 3.62 |
+| 2 hard (middle 60%) | 1595 | 0.507 | 6.46 | 5.41 |
+| 3 easy accept (top 20%) | 576 | 0.950 | 7.34 | 6.94 |
